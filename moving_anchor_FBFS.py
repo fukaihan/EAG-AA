@@ -3,7 +3,7 @@ from common import Recorder, initialize, validate
 
 
 def moving_anchor_FBFS(init, F, eta, maxit=1000, *,
-                       rho=None, mu=0.5, r=10.0, gamma=None, tol=1e-8):
+                       rho=None, mu=3, r=50.0, gamma=None, tol=1e-8):
     r"""    Use the existing signed convention rho <= 0, so delta=-rho >= 0.
     Parameters satisfy
         0 < mu < 1, r >= 1/mu,
