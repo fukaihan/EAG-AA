@@ -14,12 +14,13 @@ from moving_anchor_FBFS import moving_anchor_FBFS
 DIMENSIONS = (500, 1000, 3000, 5000, 8000, 10000)  # full dimension n = 2*blocks
 A_MIN = 7.0
 A_MAX = 20.0
-MAXIT = 1000
+MAXIT = 500
 STEP_FRACTION = 0.9
 m = 3
 ETA0 = 100.0
+BETA = 1.0  # Algorithm 2, 0 < beta <= 1
 ALPHAS = np.r_[np.linspace(0.01, 1.0, 10), np.linspace(1.0, 2.0, 10)[1:]]
-GEAG_ANCHOR = None
+GEAG_ANCHOR = 0
 MOVING_FBFS_MU = 0.5
 MOVING_FBFS_R = 3.0
 MOVING_FBFS_GAMMA = None
@@ -67,13 +68,13 @@ class SkewLinearInclusion:
         return np.ones(self.dim) / np.sqrt(self.dim)
 
 
-def print_header(M, theta, maxit, alphas, memory, eta0, tol):
+def print_header(M, theta, maxit, alphas, memory, eta0, tol, beta=BETA):
     init = M.initial_input()
     x0, _, _ = initialize(init, M, theta)
     print("\nLinear inclusion: F(z)=-z, A(x,y)=(D*y,-D*x)")
     print(f"dimension={M.dim}, a in [{M.a[0]:g}, {M.a[-1]:g}]")
     print(f"L_F={M.L:g}, rho={M.rho:g}, theta=eta={theta:g}")
-    print(f"maxit={maxit}, m={memory}, eta0={eta0:g}")
+    print(f"maxit={maxit}, m={memory}, eta0={eta0:g}, beta={beta:g}")
     print("alpha values:", np.array2string(alphas, precision=4, max_line_width=110))
     margin = 1-theta**2*M.L**2 + 2*M.rho/theta*(1+theta*M.L)**2
     print(f"PDF parameter-condition margin = {margin:.8g} (requires > 0)")
@@ -97,7 +98,7 @@ def print_run(run):
 
 def run_experiment(blocks, maxit=MAXIT, step_fraction=STEP_FRACTION,
                    eta0=ETA0, memory=m, alphas=None, tol=TOL,
-                   a_min=A_MIN, a_max=A_MAX):
+                   a_min=A_MIN, a_max=A_MAX, beta=BETA):
 
     M = SkewLinearInclusion(blocks, a_min, a_max)
     alphas = np.asarray(ALPHAS if alphas is None else alphas, dtype=float)
@@ -105,9 +106,11 @@ def run_experiment(blocks, maxit=MAXIT, step_fraction=STEP_FRACTION,
         raise ValueError("alphas must be positive finite values")
     if not 0 < step_fraction < 1:
         raise ValueError("Require 0 < step_fraction < 1")
+    if not 0 < beta <= 1:
+        raise ValueError("Require 0 < beta <= 1")
         
     init, theta = M.initial_input(), step_fraction/M.L
-    print_header(M, theta, maxit, alphas, memory, eta0, tol)
+    print_header(M, theta, maxit, alphas, memory, eta0, tol, beta)
     runs = []
 
     start = perf_counter()
@@ -146,15 +149,15 @@ def run_experiment(blocks, maxit=MAXIT, step_fraction=STEP_FRACTION,
     print_run(run)
 
     for alpha in alphas:
-        eps_f = lambda k, alpha=float(alpha): alpha/(theta*(k+1))
         for key, algorithm in [("geag", geag), ("aa", geag_aa)]:
             options = dict(tol=tol)
             if key == "geag":
                 options.update(anchor=GEAG_ANCHOR)
-            if key == "aa":
-                options.update(m=memory, eta0=eta0)
+            else:
+                options.update(m=memory, eta0=eta0, beta=beta)
             start = perf_counter()
-            result = algorithm(init, M, eps_f, theta, maxit, **options)
+            result = algorithm(init, M, alpha=float(alpha), theta=theta,
+                               maxit=maxit, **options)
             run = {"key": key, "alpha": float(alpha), "result": result,
                    "seconds": perf_counter()-start}
             runs.append(run)
@@ -168,7 +171,7 @@ def run_experiment(blocks, maxit=MAXIT, step_fraction=STEP_FRACTION,
         print(f"  {subset[0].method}: {statuses}")
     print("Results are kept in memory and printed above. No result files are written.", flush=True)
     config = dict(dimension=M.dim, maxit=maxit, theta=theta, alphas=alphas,
-                  memory=memory, eta0=eta0, a_min=a_min, a_max=a_max,
+                  memory=memory, eta0=eta0, beta=beta, a_min=a_min, a_max=a_max,
                   condition_margin=1-theta**2*M.L**2+2*M.rho/theta*(1+theta*M.L)**2)
     return runs, config
 
@@ -301,6 +304,8 @@ def main(argv=None):
     p.add_argument("--maxit",type=int,default=MAXIT)
     p.add_argument("--step-fraction",type=float,default=STEP_FRACTION)
     p.add_argument("--eta0",type=float,default=ETA0)
+    p.add_argument("--beta", type=float, default=BETA,
+                   help="AA anchor relaxation on rejection (0 < beta <= 1)")
     p.add_argument("--memory",type=int,default=m,
                    help="AA memory length, passed to geag_aa as m")
     p.add_argument("--alphas",type=float,nargs="+",default=ALPHAS.tolist())
@@ -309,7 +314,7 @@ def main(argv=None):
     dimensions = a.dimensions if a.blocks is None else (2 * a.blocks,)
     experiments = run_dimension_experiments(
         dimensions, maxit=a.maxit, step_fraction=a.step_fraction,
-        eta0=a.eta0, memory=a.memory, alphas=a.alphas, tol=a.tol,
+        eta0=a.eta0, beta=a.beta, memory=a.memory, alphas=a.alphas, tol=a.tol,
         a_min=a.a_min, a_max=a.a_max)
     import matplotlib.pyplot as plt
     make_figure(experiments)

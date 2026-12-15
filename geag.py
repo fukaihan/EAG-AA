@@ -2,7 +2,7 @@ import numpy as np
 from common import Recorder, initialize, validate
 
 
-def geag(init, F, eps_f, theta, maxit=1000, *, anchor=None, tol=1e-8):
+def geag(init, F, alpha, theta, maxit=1000, *, anchor=None, tol=1e-8):
     r"""
     Initialization: x_0=J_{theta.*A}(init-theta.*F(init)),
                     c_0=1/theta.*(init-theta.*F(init)-x_0),
@@ -14,6 +14,9 @@ def geag(init, F, eps_f, theta, maxit=1000, *, anchor=None, tol=1e-8):
           c_{k+1} = (u_{k+1} - x_{k+1}) / \lambda_{k+1}
     """
     init = validate(init, F, theta, maxit, tol)
+    alpha = float(alpha)
+    if not np.isfinite(alpha) or alpha <= 0:
+        raise ValueError("alpha must be positive and finite")
     x, c, v = initialize(init, F, theta)
     if anchor is not None:
         v = np.asarray(anchor, dtype=float)
@@ -24,23 +27,17 @@ def geag(init, F, eps_f, theta, maxit=1000, *, anchor=None, tol=1e-8):
         v = v.copy()
     rec = Recorder("G-EAG", F, x, tol)
 
-    eps = float(eps_f(0))
-    if eps < 0:
-        raise ValueError("eps_f must be nonnegative")
-
     for k in range(maxit):
-        eps_plus = float(eps_f(k + 1))
-        if eps_plus < 0:
-            raise ValueError("eps_f must be nonnegative")
-        lam = theta / (1.0 + theta * eps_plus)
+        t_plus = alpha / (k + 2)
+        lam = theta / (1.0 + t_plus)
 
-        y = x - theta * eps * (x - v) - theta * (F.F(x) + c)
-        q = (x + theta * eps_plus * v - theta * F.F(y)) / (1.0 + theta * eps_plus)
+        y = x - (alpha / (k + 1)) * (x - v) - theta * (F.F(x) + c)
+        q = (x + t_plus * v - theta * F.F(y)) / (1.0 + t_plus)
         x = F.resolvent(q, lam)
         c = (q - x) / lam
 
         if rec.add(x, c, accepted=True):
             break
-        eps = eps_plus
 
-    return rec.result(x, c, anchor=v.copy(), resolvent_calls=1 + len(rec.values))
+    return rec.result(x, c, anchor=v.copy(), alpha=alpha,
+                      resolvent_calls=1 + len(rec.values))

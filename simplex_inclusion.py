@@ -22,6 +22,7 @@ TOL = 1e-8
 ALPHAS = np.r_[np.linspace(0.01, 1.0, 10), np.linspace(1.0, 2.0, 10)[1:]]
 MEMORY = 3
 ETA0 = 1000.0
+BETA = 1.0  # Algorithm 2, 0 < beta <= 1
 FBFS_MU, FBFS_R = 0.5, 3.0
 METHODS = ("geag", "aa", "cai", "halpern", "moving_fbfs", "gaeg_plus")
 DISPLAY_NAMES = {"geag": "G-EAG", "aa": "G-EAG-AA", "cai": "Composite-FEG",
@@ -30,7 +31,7 @@ DISPLAY_NAMES = {"geag": "G-EAG", "aa": "G-EAG-AA", "cai": "Composite-FEG",
 
 
 def project_simplex(q):
-    """
+    r"""
     The resolvent of N_C is P_C
     Euclidean projection onto simplex: P_\Delta(x)=max{x-mu.*e,0},mu is the root of e^Tmax{x-mu.*e,0}-1=0.
     Sorting-based computation of mu
@@ -113,6 +114,10 @@ class SimplexInclusion:
     def feasibility_error(self, z):
         return float(np.linalg.norm(z - self.project(z)))
 
+    def graph_error(self, x, c):
+        """Check c in N_C(x) using x = P_C(x + c)."""
+        return float(np.linalg.norm(x - self.project(x + c))
+                     / (1.0 + np.linalg.norm(c)))
 
     def tangent_residual_sq(self, z, active_tol=1e-12):
 
@@ -143,8 +148,7 @@ class SimplexInclusion:
         q = start - self.theta * self.F(start)
         x = self.resolvent(q, self.theta)
         a = (q - x) / self.theta
-        error = float(np.linalg.norm(x - self.project(x + a))
-                      / (1 + np.linalg.norm(a)))
+        error = self.graph_error(x, a)
         if not error < 1e-9:
             raise ArithmeticError("Resolvent graph check failed")
         return dict(resolvent_graph_error=error, rho=0.0)
@@ -172,6 +176,10 @@ class TangentResidualMonitor:
         """Legacy Halpern diagnostic placeholder; never a total-operator oracle."""
         return np.zeros_like(z)
 
+    def graph_error(self, x, c):
+        # Monitoring projections do not count as solver calls.
+        return self.problem.graph_error(x, c)
+
     def tangent_residual_sq(self, z):
         self.F_history.append(self.F_calls)
         self.projection_history.append(self.resolvent_calls)
@@ -182,16 +190,20 @@ class TangentResidualMonitor:
 
 
 def run_experiment(problem=None, *, maxit=MAXIT, alphas=ALPHAS,
-                   memory=MEMORY, eta0=ETA0, tol=TOL, methods=METHODS,
+                   memory=MEMORY, eta0=ETA0, beta=BETA, tol=TOL, methods=METHODS,
                    mu=FBFS_MU, r=FBFS_R):
-    
-    problem = SimplexInclusion() if problem is None else problem
+
+    if problem is None:
+        n = DIMENSIONS[0]
+        problem = SimplexInclusion(n // 2, n - n // 2)
     if problem.dim not in (500, 1000):
         methods = tuple(key for key in methods if key != "halpern")
 
     alphas = np.asarray(alphas, dtype=float)
     if alphas.ndim != 1 or not alphas.size or not np.all(np.isfinite(alphas)) or np.any(alphas <= 0):
         raise ValueError("alphas must be positive finite values")
+    if "aa" in methods and not 0 < beta <= 1:
+        raise ValueError("Require 0 < beta <= 1")
     if not np.isfinite(mu) or not 0 < mu < 1 or not np.isfinite(r) or r < 1 / mu:
         raise ValueError("Moving FBFS requires 0 < mu < 1 and r >= 1/mu")
         
@@ -205,6 +217,8 @@ def run_experiment(problem=None, *, maxit=MAXIT, alphas=ALPHAS,
     print(f"Double simplex inclusion: m={problem.u_dim}, n={problem.v_dim}, dim={problem.dim}")
     print(f"L_F={problem.L:.8g}, rho={problem.rho:.8g}, theta=eta={theta:.8g}")
     print(f"G-EAG condition margin={problem.condition_margin:.8g} (>0 required)")
+    if "aa" in methods:
+        print(f"G-EAG-AA: m={memory}, eta0={eta0:g}, beta={beta:g}")
     print(f"Moving FBFS: mu={mu:g}, r={r:g}, gamma={gamma:.8g}")
     print("F/projection counts exclude monitoring; seconds include monitoring.")
     if "halpern" in methods:
@@ -220,11 +234,10 @@ def run_experiment(problem=None, *, maxit=MAXIT, alphas=ALPHAS,
             start = perf_counter()
             options = dict(maxit=maxit, tol=tol)
             if key in ("geag", "aa"):
-                eps_f = lambda k, a=float(alpha): a / (theta * (k + 1))
                 if key == "aa":
-                    options.update(m=memory, eta0=eta0)
+                    options.update(m=memory, eta0=eta0, beta=beta)
                 result = {"geag": geag, "aa": geag_aa}[key](
-                    init, monitor, eps_f, theta, **options)
+                    init, monitor, alpha=float(alpha), theta=theta, **options)
             elif key == "gaeg_plus":
                 result = gaeg_plus(init, monitor, theta, rho=problem.rho, r=50.0, **options)
             elif key == "cai":
@@ -265,7 +278,7 @@ def run_experiment(problem=None, *, maxit=MAXIT, alphas=ALPHAS,
     config = dict(u_dim=problem.u_dim, v_dim=problem.v_dim, dim=problem.dim, dimension=problem.dim,
                   seed=problem.seed, L_F=problem.L, rho=problem.rho, theta=theta,
                   condition_margin=problem.condition_margin, maxit=int(maxit), tol=tol,
-                  alphas=alphas.tolist(), memory=int(memory), eta0=eta0,
+                  alphas=alphas.tolist(), memory=int(memory), eta0=eta0, beta=beta,
                   moving_fbfs=dict(mu=mu, r=r, gamma=gamma),
                   stopping_metric="tangent residual", certificates=certificates)
     return runs, config
@@ -426,13 +439,15 @@ def main(argv=None):
     parser.add_argument("--alphas", type=float, nargs="+", default=ALPHAS)
     parser.add_argument("--memory", type=int, default=MEMORY)
     parser.add_argument("--eta0", type=float, default=ETA0)
+    parser.add_argument("--beta", type=float, default=BETA,
+                        help="AA anchor relaxation on rejection (0 < beta <= 1)")
     parser.add_argument("--methods", choices=METHODS, nargs="+", default=METHODS)
     parser.add_argument("--save-dir", default=None, help="Opt-in PNG/CSV/JSON output directory")
     parser.add_argument("--no-show", action="store_true")
     args = parser.parse_args(argv)
     problem_options = dict(seed=args.seed, d_min=args.d_min, step_fraction=args.step_fraction)
     run_options = dict(maxit=args.maxit, alphas=args.alphas, memory=args.memory,
-                   eta0=args.eta0, tol=args.tol, methods=args.methods)
+                       eta0=args.eta0, beta=args.beta, tol=args.tol, methods=args.methods)
 
     dimensions = DIMENSIONS if args.dimensions is None else args.dimensions
     experiments = run_dimension_experiments(dimensions,
