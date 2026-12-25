@@ -5,7 +5,7 @@ from common import Recorder, initialize, validate
 
 
 def geag_aa(init, F, alpha, theta, maxit=1000, *, m=3, eta0=100.0,
-            beta=1.0, tol=1e-8, rcond=1e-12):
+            beta=1.0, coefficient_bound=5000.0, tol=1e-8, rcond=1e-12):
 
     init = validate(init, F, theta, maxit, tol)
     alpha, eta0, beta = float(alpha), float(eta0), float(beta)
@@ -14,6 +14,7 @@ def geag_aa(init, F, alpha, theta, maxit=1000, *, m=3, eta0=100.0,
         raise ValueError("alpha must be positive and finite")
     if not 0.0 < beta <= 1.0:
         raise ValueError("Require 0 < beta <= 1")
+    coefficient_bound = float(coefficient_bound)
 
     x, c, v = initialize(init, F, theta)
     rec = Recorder("G-EAG-AA", F, x, tol)
@@ -62,6 +63,16 @@ def geag_aa(init, F, alpha, theta, maxit=1000, *, m=3, eta0=100.0,
                                           [1.0 - gamma[-1]]))
             if not np.all(np.isfinite(weights)):
                 raise FloatingPointError("nonfinite AA weights")
+                
+            # Safeguard the Anderson coefficients.
+            s_k = np.sum(np.abs(weights))
+            if not np.isfinite(s_k):
+                raise FloatingPointError("nonfinite AA weight norm")
+
+            if s_k > coefficient_bound:
+                delta_k = (coefficient_bound - 1.0) / (s_k - 1.0)
+                weights *= delta_k
+                weights[-1] += 1.0 - delta_k            
 
             omega_outputs = np.column_stack([
                 xb + lam * cb - anchor_weight * vi

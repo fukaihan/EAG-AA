@@ -23,6 +23,7 @@ ALPHAS = np.r_[np.linspace(0.01, 1.0, 10), np.linspace(1.0, 2.0, 10)[1:]]
 MEMORY = 3
 ETA0 = 1000.0
 BETA = 1.0  # Algorithm 2, 0 < beta <= 1
+Coefficient_bound = 5000
 FBFS_MU, FBFS_R = 0.5, 3.0
 METHODS = ("geag", "aa", "cai", "halpern", "moving_fbfs", "gaeg_plus")
 DISPLAY_NAMES = {"geag": "G-EAG", "aa": "G-EAG-AA", "cai": "Composite-FEG",
@@ -190,7 +191,8 @@ class TangentResidualMonitor:
 
 
 def run_experiment(problem=None, *, maxit=MAXIT, alphas=ALPHAS,
-                   memory=MEMORY, eta0=ETA0, beta=BETA, tol=TOL, methods=METHODS,
+                   memory=MEMORY, eta0=ETA0, beta=BETA, tol=TOL,
+                   methods=METHODS, coefficient_bound = Coefficient_bound,
                    mu=FBFS_MU, r=FBFS_R):
 
     if problem is None:
@@ -235,7 +237,7 @@ def run_experiment(problem=None, *, maxit=MAXIT, alphas=ALPHAS,
             options = dict(maxit=maxit, tol=tol)
             if key in ("geag", "aa"):
                 if key == "aa":
-                    options.update(m=memory, eta0=eta0, beta=beta)
+                    options.update(m=memory, eta0=eta0, beta=beta, coefficient_bound=coefficient_bound)
                 result = {"geag": geag, "aa": geag_aa}[key](
                     init, monitor, alpha=float(alpha), theta=theta, **options)
             elif key == "gaeg_plus":
@@ -278,7 +280,7 @@ def run_experiment(problem=None, *, maxit=MAXIT, alphas=ALPHAS,
     config = dict(u_dim=problem.u_dim, v_dim=problem.v_dim, dim=problem.dim, dimension=problem.dim,
                   seed=problem.seed, L_F=problem.L, rho=problem.rho, theta=theta,
                   condition_margin=problem.condition_margin, maxit=int(maxit), tol=tol,
-                  alphas=alphas.tolist(), memory=int(memory), eta0=eta0, beta=beta,
+                  alphas=alphas.tolist(), memory=int(memory), eta0=eta0, beta=beta, coefficient_bound=coefficient_bound,
                   moving_fbfs=dict(mu=mu, r=r, gamma=gamma),
                   stopping_metric="tangent residual", certificates=certificates)
     return runs, config
@@ -429,6 +431,8 @@ def save_results(directory, experiments, figure):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--aa-bound", dest="coefficient_bound", type=float, default=Coefficient_bound,
+                   help="Upper bound on the l1 norm of AA coefficients")
     parser.add_argument("--dimensions", type=int, nargs="+", default=None,
                     help="One to six full dimensions N=m+n; default: DIMENSIONS")
     parser.add_argument("--seed", type=int, default=SEED)
@@ -447,7 +451,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     problem_options = dict(seed=args.seed, d_min=args.d_min, step_fraction=args.step_fraction)
     run_options = dict(maxit=args.maxit, alphas=args.alphas, memory=args.memory,
-                       eta0=args.eta0, beta=args.beta, tol=args.tol, methods=args.methods)
+                       eta0=args.eta0, beta=args.beta, coefficient_bound=args.coefficient_bound, 
+                       tol=args.tol, methods=args.methods)
 
     dimensions = DIMENSIONS if args.dimensions is None else args.dimensions
     experiments = run_dimension_experiments(dimensions,
